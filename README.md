@@ -69,25 +69,29 @@ Each event type gets its own emoji:
 
 ## 3. Install the script
 
-Copy `upsmon2telegram.sh` from this repository and enter your values at the top:
+Create the script file:
+
+```bash
+sudo nano /usr/bin/upsmon2telegram.sh
+```
+
+Paste the content of [`upsmon2telegram.sh`](upsmon2telegram.sh) from this repository and enter your values at the top:
 
 ```bash
 GROUP_ID=-123123123
 BOT_TOKEN=123456789:AAH...
 ```
 
-Install it and protect the token – only root and the `nut` group may read it:
+Save, exit nano and make the script executable:
 
 ```bash
-sudo cp upsmon2telegram.sh /usr/local/bin/
-sudo chown root:nut /usr/local/bin/upsmon2telegram.sh
-sudo chmod 750 /usr/local/bin/upsmon2telegram.sh
+sudo chmod +x /usr/bin/upsmon2telegram.sh
 ```
 
 Test it:
 
 ```bash
-sudo NOTIFYTYPE=ONBATT UPSNAME=test /usr/local/bin/upsmon2telegram.sh Test message
+NOTIFYTYPE=ONBATT upsmon2telegram.sh Test message
 ```
 
 A message should appear in your Telegram channel.
@@ -103,9 +107,11 @@ sudo nano /etc/nut/upsmon.conf
 Add or adjust these lines (`MONITOR` must match your existing UPS definition and credentials):
 
 ```
-MONITOR ups@localhost 1 upsmon_user upsmon_password primary
+RUN_AS_USER root
 
-NOTIFYCMD "/usr/local/bin/upsmon2telegram.sh"
+MONITOR ups@localhost 1 user password master
+
+NOTIFYCMD "upsmon2telegram.sh"
 
 NOTIFYMSG ONLINE      "UPS %s on line power"
 NOTIFYMSG ONBATT      "UPS %s on battery"
@@ -130,18 +136,13 @@ NOTIFYFLAG NOCOMM     SYSLOG+WALL+EXEC
 NOTIFYFLAG NOPARENT   SYSLOG+WALL+EXEC
 ```
 
-> Older NUT versions use `master` instead of `primary` in the `MONITOR` line.
 > `EXEC` in `NOTIFYFLAG` is what makes upsmon call the script.
 
-Restart the monitor:
-
-```bash
-sudo systemctl restart nut-monitor
-```
+Reboot your system.
 
 ## 5. Test
 
-Pull the UPS power plug for a few seconds – you should receive an `ONBATT` message, followed by `ONLINE` when you plug it back in.
+Pull the UPS power plug and see what happens – you should receive an `ONBATT` message, followed by `ONLINE` when you plug it back in. Have fun.
 
 ## How it works
 
