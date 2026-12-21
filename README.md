@@ -1,63 +1,111 @@
 # upsmon2telegram
-<h1>Sending upsmon messages to telegram bot</h1>
-<h2>You have to have a running ups/nut system to use this feature.</h2>
-Network UPS Tools (NUT Server) Ultimate Guide
-https://www.youtube.com/watch?v=vyBP7wpN72c
 
-<h2>Create telegram bot</h2>
-To send a message to Telegram group or channel, you should first create your own bot. Just open Telegram, find @BotFather and type /start. Then follow instructions to create bot and get token to access the HTTP API.
+Send [NUT (Network UPS Tools)](https://networkupstools.org/) `upsmon` notifications to a Telegram channel or group.
 
-<h2>Create Channel</h2>
-Create a new Channel in Telegram and add your bot as a member. So your bot could send messages to the Channel.
+When your UPS switches to battery, runs low, loses communication or triggers a shutdown, you get a message like this on your phone:
 
-In order to get Channel Id, first, post any message to the Channel. Then use this link template to get Channel Id:
+```
+⚠️ ups Notification
+Mon Dec 21 19:30:12 CET 2026
+Notify type: ONBATT
+Notify message: UPS ups@localhost on battery
+```
 
-<pre>https://api.telegram.org/bot&lt;YourBOTToken&gt;/getUpdates</pre>
+Each event type gets its own emoji:
 
-Here is a response example:
-<pre>
+| Emoji | Events |
+|---|---|
+| ✔️ | `ONLINE`, `COMMOK` |
+| ⚠️ | `ONBATT`, `COMMBAD`, `REPLBATT` |
+| 🆘 | `LOWBATT`, `FSD`, `NOCOMM`, `SHUTDOWN` |
+| 🔄 | `NOPARENT` |
+| 🌀 | anything else |
+
+## Requirements
+
+- A working NUT setup with `upsmon` running
+  (good introduction: [Network UPS Tools (NUT Server) Ultimate Guide](https://www.youtube.com/watch?v=vyBP7wpN72c))
+- `bash` and `curl`
+- A Telegram account
+
+## 1. Create a Telegram bot
+
+1. Open Telegram, search for **@BotFather** and send `/start`.
+2. Send `/newbot` and follow the instructions.
+3. Copy the **bot token** you receive (looks like `123456789:AAH...`).
+
+## 2. Create a channel and get its ID
+
+1. Create a new Telegram channel (or group) and add your bot as a **member/administrator**.
+2. Post any message in the channel.
+3. Open this URL in a browser (replace `<YourBOTToken>`):
+
+   ```
+   https://api.telegram.org/bot<YourBOTToken>/getUpdates
+   ```
+
+4. In the response, look for `"chat": { "id": ... }` – that number (usually negative, e.g. `-1001231231234`) is your **channel ID**.
+
+```json
 {
-  "ok":true,
+  "ok": true,
   "result": [
     {
-      "update_id":123,
+      "update_id": 123,
       "channel_post": {
-        "message_id":48,
+        "message_id": 48,
         "chat": {
-          "id":<i>-123123123</i>, // this is your channel id
-          "title":"Notifications",
-          "type":"channel"
+          "id": -123123123,
+          "title": "Notifications",
+          "type": "channel"
         },
-        "date":1574485277,
-        "text":"test"
+        "date": 1574485277,
+        "text": "test"
       }
     }
   ]
 }
-</pre>
-<h2>Script to send messages</h2>
-Here you will be helped about telegram bots:
-https://telegram-bot-sdk.readme.io/reference/sendmessage
+```
 
-I have crafted the upsmon2telegram.sh bash script.
-First create the file in the right place.
-<pre>sudo nano /usr/bin/upsmon2telegram.sh</pre>
-Paste the code. Save it. Exit nano.
-Make the file executable.
-<pre>sudo chmod +x /usr/bin/upsmon2telegram.sh</pre>
+## 3. Install the script
+
+Copy `upsmon2telegram.sh` from this repository and enter your values at the top:
+
+```bash
+GROUP_ID=-123123123
+BOT_TOKEN=123456789:AAH...
+```
+
+Install it and protect the token – only root and the `nut` group may read it:
+
+```bash
+sudo cp upsmon2telegram.sh /usr/local/bin/
+sudo chown root:nut /usr/local/bin/upsmon2telegram.sh
+sudo chmod 750 /usr/local/bin/upsmon2telegram.sh
+```
+
 Test it:
-<pre>NOTIFYTYPE=ONBATT upsmon2telegram.sh Test message</pre>
-You should receive a message in your telegram channel.
 
-<h2>Make upsmon do the trick</h2>
-Edit upsmon.conf
-<pre>sudo nano /etc/nut/upsmon.conf</pre>
-<pre>
-RUN_AS_USER root
-  
-MONITOR ups@localhost 1 user password master
+```bash
+sudo NOTIFYTYPE=ONBATT UPSNAME=test /usr/local/bin/upsmon2telegram.sh Test message
+```
 
-NOTIFYCMD "upsmon2telegram.sh"
+A message should appear in your Telegram channel.
+
+## 4. Configure upsmon
+
+Edit `/etc/nut/upsmon.conf`:
+
+```bash
+sudo nano /etc/nut/upsmon.conf
+```
+
+Add or adjust these lines (`MONITOR` must match your existing UPS definition and credentials):
+
+```
+MONITOR ups@localhost 1 upsmon_user upsmon_password primary
+
+NOTIFYCMD "/usr/local/bin/upsmon2telegram.sh"
 
 NOTIFYMSG ONLINE      "UPS %s on line power"
 NOTIFYMSG ONBATT      "UPS %s on battery"
@@ -80,9 +128,25 @@ NOTIFYFLAG SHUTDOWN   SYSLOG+WALL+EXEC
 NOTIFYFLAG REPLBATT   SYSLOG+WALL+EXEC
 NOTIFYFLAG NOCOMM     SYSLOG+WALL+EXEC
 NOTIFYFLAG NOPARENT   SYSLOG+WALL+EXEC
-</pre>
-Reboot your system.
-Pull the plug and see what happens.
-Have fun.
+```
 
+> Older NUT versions use `master` instead of `primary` in the `MONITOR` line.
+> `EXEC` in `NOTIFYFLAG` is what makes upsmon call the script.
 
+Restart the monitor:
+
+```bash
+sudo systemctl restart nut-monitor
+```
+
+## 5. Test
+
+Pull the UPS power plug for a few seconds – you should receive an `ONBATT` message, followed by `ONLINE` when you plug it back in.
+
+## How it works
+
+For every event with the `EXEC` flag, `upsmon` calls the script with the message text as arguments and sets the environment variables `NOTIFYTYPE` (e.g. `ONBATT`) and `UPSNAME`. The script picks an emoji, builds an HTML-formatted message and sends it via the Telegram Bot API (`sendMessage`) using `curl`.
+
+## License
+
+MIT – see [LICENSE](LICENSE).
